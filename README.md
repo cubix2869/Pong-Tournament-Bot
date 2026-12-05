@@ -23,7 +23,8 @@ The chaser AI plays on the left and my bot on the right, then they swap sides.
 - **Rally speed:** speeds rallies up when the opponent is worse placed and slows them down when it is.
 - **Opponent modelling:** learns the opponent's reaction delay, where they tend to hit on their paddle, and the paddle and ball speeds.
 - **Tie-break settings:** learns the bounce angle if it isn't 45°, picks up changed paddle speeds quickly, and resets what it learned when a new game starts in the same program.
-- **Timing:** each move times itself and stops searching after about 0.1 ms, well under the 0.3 ms limit.
+- **Timing:** each move times itself and stops searching after about 0.1 ms, with a hard stop at 0.18 ms, well under the 0.3 ms limit.
+- **Fast balls:** tracking keeps working however fast the ball gets (it only resets on a new serve).
 
 ## Results
 
@@ -32,7 +33,8 @@ All measured with the testing tools in this repo (details and every number in [r
 - Beats `chaser_ai` 2000-6 over two games to 1000.
 - Against the version I first submitted (`baseline_v14.py`): **+5.75 points per 100-point game** (std err 0.59) over 576 games against 12 strong bots, and +1.53 (std err 0.30) against 7 independently written bots it was never tuned on.
 - If the bounce angle is changed to 60°, the old version's margin halves; this one learns the angle and wins by more than before.
-- Per move: median 7.8 µs, 99% of moves under 58 µs, no timeouts with the official 0.3 ms timer.
+- Per move: median 7.9 µs, 99.9% of moves under 67 µs; 22 of 914,082 moves over 0.3 ms (the earlier final had 95).
+- The last round of changes (high-speed tracking fix, recovery using the learned paddle speed, hard time stop) plays the same in normal games and helps with faster paddles; changes that tested worse were left out (results.md §18).
 
 ## Testing tools
 

@@ -21,6 +21,7 @@ _TRAVEL = 0.02 # small cost per px i have to move
 _CAP = 60.0    # sure winners past this margin all count the same
 _JIT = 5.0     # random tiebreak between those, so i'm not predictable
 _VXW = 2.0     # rally speed: slow it down if i'm worse placed, speed up if opp is
+_HARD = 1.8    # never go past this many budgets, even for the minimum shots
 
 
 def _table(rels):
@@ -129,15 +130,15 @@ def _replies(vx, vy, land, t_arr, oc, clo, chi, ph, gap, opp_left,
     return out
 
 
-def _cover(reps):
-    # best spot to wait so i'm least late in worst case
+def _cover(reps, spd=1.0):
+    # best spot to wait so i'm least late in worst case (spd = my paddle speed)
     a = -1e9
     b = 1e9
     for y2, t2 in reps:
-        if y2 - t2 > a:
-            a = y2 - t2
-        if y2 + t2 < b:
-            b = y2 + t2
+        if y2 - t2 * spd > a:
+            a = y2 - t2 * spd
+        if y2 + t2 * spd < b:
+            b = y2 + t2 * spd
     return (a + b) / 2
 
 
@@ -199,7 +200,7 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
     if p is not None:
         rx = bx - p[0]
         ry = by - p[1]
-        if rx > 30 or rx < -30:          # reset after point
+        if (bx == W / 2 and by == H / 2) or rx > 0.4 * W or rx < -0.4 * W:   # new serve
             st = None
         else:
             vx = rx
@@ -370,7 +371,7 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
             reps = _replies(vx, lvy, land, t1, oc, clo, chi, ph, gap, not left,
                             ospd, rmin, rmax)
             if reps:
-                goal = _cover(reps)
+                goal = _cover(reps, mspd)
                 if goal < clo:
                     goal = clo
                 elif goal > chi:
@@ -401,7 +402,8 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
         jit = pl[3]
         n = len(shots)
         for k in range(_PER_CALL if n > _PER_CALL else n):
-            if k >= _MIN_CALL and perf_counter() - t0 > _BUDGET:
+            el = perf_counter() - t0
+            if (k >= _MIN_CALL and el > _BUDGET) or el > _HARD * _BUDGET:
                 break
             i = pl[1]
             pl[1] = (i + 1) % n
@@ -431,7 +433,7 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
                 reps = _replies(ox, lvy, land, ot, oc, clo, chi, ph, gap, not left,
                                 ospd, rmin, rmax)
                 if reps:
-                    wp = _cover(reps)
+                    wp = _cover(reps, mspd)
                     mv = ot * mspd
                     if wp > c + mv:
                         wp = c + mv

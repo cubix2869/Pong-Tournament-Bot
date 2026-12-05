@@ -22,6 +22,8 @@ def load_file(path):
     spec.loader.exec_module(m)
     if os.environ.get("PONG_FIXED") and hasattr(m, "_BUDGET"):
         m._BUDGET = 1e9      # fixed mode: no time cut-off, always the full shot count per frame
+    if os.environ.get("PONG_STRICT") and hasattr(m, "_move"):
+        m.pong_ai = m._move   # strict mode: exceptions surface as errors instead of the fallback
     return m
 
 

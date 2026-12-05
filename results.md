@@ -343,3 +343,48 @@ Results are cached in `results/` by file contents and settings, so re-running a 
 | `cand/` | every candidate tested (c1-c10, ablation variants) |
 | `versions/` | earlier versions used as opponents |
 | `PongAIvsAI.py`, `chaser_ai.py` | unmodified course files |
+
+## 18. Round 2: the 17-point optimization list (30-minute pass)
+
+All runs: `--fixed` (deterministic), `PONG_STRICT=1` (opponents.py swaps `pong_ai` for `_move`, so exceptions are
+counted, not hidden by the fallback), paired against the submitted final (c11) on identical seeds, 6 seeds x 2 sides
+to 100. Std errors are wider than in earlier rounds because there were only 6 seeds.
+
+| claim | verdict on the code | change made |
+|---|---|---|
+| 1 reachability ignores incoming time `t` | true: margin and replies used `ot` only | c12: use `t + ot` in both |
+| 2 cached scores go stale | partly: scores are re-made every ~6 frames | c12: cache `(land, ot)`, redo the winner check every frame with the current opp position |
+| 3 learned `rmin/rmax` cut off possible returns | true (ablation earlier: model worth +0.31, n.s.) | c12 flag `_PHYS_SAFE` |
+| 4 `_cover` assumes speed 1 | true | c12/c13: `_cover(reps, mspd)` |
+| 5 confidence-dependent edge limits | not done (no time to test) | none |
+| 6 `_MIN_CALL` ignores the clock | true | c12/c13: hard stop at 1.8 x budget (0.18 ms) even below the minimum |
+| 7 narrow window gives no replies | already fixed in c11 (nearest-sample fallback) | c12 flag `_ENDPTS`: exact ends + middle |
+| 8 physics | verified earlier (sec. 2, 4: 99.41% exact) | none |
+| 9 fixed 30 px reset | **true and worse than listed**: any ball faster than 30 px/frame in x was treated as a new serve every frame, so tracking switched off | c12/c13: reset only on the serve position or a jump over 40% of the table |
+| 10-12 discrete-move audit, deeper search, re-tuning | not done in 30 min; earlier optimizer run overfit (sec. 12) | none |
+| 16 hidden exceptions | harness counted exceptions only outside `pong_ai` | `PONG_STRICT` mode; 0 exceptions in every run below |
+
+Results (DIFF vs c11, per 100-pt game, mean +- std err):
+
+| candidate | strong | held-out | other |
+|---|---|---|---|
+| c12: claims 1, 2, 4, 6, 9 | -0.42 +- 1.05 | +0.50 +- 0.43 | big swings vs v9 (-8.4), v10 (-6.4) |
+| c12 + `_PHYS_SAFE` + `_ENDPTS` | -0.47 +- 1.28 | not run | |
+| c13: claims 4, 6, 9 only | +0.10 +- 0.27 | +0.01 +- 0.01 | paddle_speed 2: +3.00 +- 2.02 (2 seeds) |
+
+Reading: the reachability rewrite (1, 2) is more correct in the worst case but makes the bot claim fewer winners
+early, and it did not win more points; same for the physical-only safety and endpoint sampling. None of these is
+adopted. c13 is identical to c11 in normal games and helps where its fixes apply (faster paddles, very fast balls).
+
+Timing of c13 (real self-timing, 914,082 calls): median 7.9, p95 52.5, p99 57.0, p99.9 66.7, max 5170 us (OS stall);
+22 calls over 300 us (c11: 95 of 907,379; p99.9 118.8). Chaser check (strict mode): 400-0 over 2 seeds x 2 sides to 100, 0 errors.
+c13 is the new pong_ai.py (md5 e48f6a1a...); c11 = the earlier final.
+
+### 18b. Two more tries (15-minute pass), vs c13, strong pool, 6 seeds, fixed + strict
+
+| candidate | DIFF vs c13 | verdict |
+|---|---|---|
+| c14a: redo the winner check every frame with the opp's current spot (claim 2 alone, `ot` only) | -1.29 +- 0.91 | rejected |
+| c14b: always sample exact ends + middle of the opp's reachable window (claim 7) | -2.38 +- 1.23 | rejected |
+
+0 exceptions in both. pong_ai.py stays c13 (md5 e48f6a1a...).
