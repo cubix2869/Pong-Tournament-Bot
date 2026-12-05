@@ -1,4 +1,4 @@
-from math import cos, sin, sqrt, pi, floor
+from math import cos, sin, sqrt, pi, floor, atan2
 from random import random
 from time import perf_counter
 
@@ -51,6 +51,15 @@ _OPP_DELAY = True  # learn opp reaction time
 _ADAPT = True      # learn paddle speeds + bounce speedup
 _REL_WIN = 16      # keep last 16 hits
 _REL_MIN = 6       # need 6 before using it
+
+
+def _set_angle(a):
+    # max bounce angle changed (or reset): redo the trig tables
+    global _MAXA, _SHOTS, _REPS
+    if abs(a - _MAXA) > 1e-9:
+        _MAXA = a
+        _SHOTS = _table(_S)
+        _REPS = _table([i / (_NREP - 1) - 0.5 for i in range(_NREP)])
 
 
 def _fold(y, vy):
@@ -107,6 +116,16 @@ def _replies(vx, vy, land, t_arr, oc, clo, chi, ph, gap, opp_left,
         rx, ry = _bounce(vx, vy, c, s, opp_left)
         t2 = gap / (rx if rx > 0 else -rx)
         out.append((_fold(land + ry * t2, ry)[0], t2))
+    if not out:
+        # window fits between two of my sample offsets: use the closest one
+        rm = (r_lo + r_hi) / 2
+        best = None
+        for e in _REPS[opp_left]:
+            if best is None or abs(e[0] - rm) < abs(best[0] - rm):
+                best = e
+        rx, ry = _bounce(vx, vy, best[1], best[2], opp_left)
+        t2 = gap / (rx if rx > 0 else -rx)
+        out.append((_fold(land + ry * t2, ry)[0], t2))
     return out
 
 
@@ -133,7 +152,7 @@ def pong_ai(paddle_frect, other_paddle_frect, ball_frect, table_size):
 
 
 def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
-    global _LO, _HI, _SPAN
+    global _LO, _HI, _SPAN, _MULT
     t0 = perf_counter()
     W = table_size[0]
     H = table_size[1]
@@ -148,6 +167,15 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
     catch = half + bh / 2
     bx = ball_frect.pos[0] + bw / 2
     by = ball_frect.pos[1] + bh / 2
+    o0 = _om.get(left)
+    q0 = _opc.get(left)
+    if (bx == W / 2 and by == H / 2 and o0 is not None
+            and (abs(pc - o0["lastpc"]) > o0["mspd"] + 0.5
+                 or (q0 is not None and abs(oc - q0) > o0["ospd"] + 0.5))):
+        # new serve + a paddle teleported = new game: forget the last opp
+        for d in (_prev, _trk, _plan, _opc, _om):
+            d.pop(left, None)
+        _set_angle(45 * pi / 180)
     if _LO != bh / 2 - 1 or _HI != H - bh / 2 + 1:
         _LO = bh / 2 - 1
         _HI = H - bh / 2 + 1
@@ -179,23 +207,39 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
             if st is not None:
                 lrx, lry, evx, evy = st
                 if abs(rx - lrx) > 1e-6 or abs(ry - lry) > 1e-6:
-                    m = evy if evy > 0 else -evy
-                    ax = evx if evx > 0 else -evx
-                    near_wall = by < bh / 2 + m + 3 or by > H - bh / 2 - m - 3
-                    near_pad = bx < xl + ax + 8 or bx > xr - ax - 8
-                    if near_wall and not near_pad and (rx > 0) == (evx > 0):
-                        vx = evx
-                        vy = m if by < H / 2 else -m
-                    elif near_pad and (rx > 0) != (evx > 0):
-                        hl = bx < W / 2
-                        rel = (by - ry * 0.5 - (pc if hl == left else oc)) / ph
-                        if rel > 0.5:
-                            rel = 0.5
-                        elif rel < -0.5:
-                            rel = -0.5
-                        th = (-rel if hl else rel) * _MAXA
-                        vx, vy = _bounce(evx, evy, cos(th), sin(th), hl)
-                        hit_rel = (hl, rel, sqrt(evx * evx + evy * evy))
+                    # something bounced last frame, replay it from where the ball was
+                    x0, y0 = p
+                    hl = evx < 0                 # paddle it was heading to
+                    tau = ((xl if hl else xr) - x0) / evx if evx else 9.0
+                    if -1.0 < tau <= 1.0:
+                        # crossed that paddle's line during the frame
+                        yc, vyc = _fold(y0 + evy * tau, evy)
+                        if hl == left:
+                            pcen = pc
+                        elif left:
+                            pcen = oc
+                        else:
+                            # i'm on the right: the left paddle already moved this
+                            # frame before i got called, use where it was
+                            q = _opc.get(left)
+                            pcen = oc if q is None else q
+                        if abs(yc - pcen) < catch + 1:
+                            rel = (yc - pcen) / ph
+                            if rel > 0.5:
+                                rel = 0.5
+                            elif rel < -0.5:
+                                rel = -0.5
+                            th = (-rel if hl else rel) * _MAXA
+                            vx, vy = _bounce(evx, vyc, cos(th), sin(th), hl)
+                            ye = yc + vy * (1 - tau)
+                            if ye < _LO or ye > _HI:   # wall right after
+                                vy = -vy
+                            hit_rel = (hl, rel, sqrt(evx * evx + evy * evy), evx, vyc, ye < _LO or ye > _HI)
+                    elif (rx > 0) == (evx > 0):
+                        ye = y0 + evy
+                        if ye <= _LO or ye >= _HI:     # wall bounce
+                            vx = evx
+                            vy = -evy
             st = (rx, ry, vx, vy)
     _trk[left] = st
 
@@ -204,7 +248,7 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
     if om is None:
         om = {"mspd": 1.0, "ospd": 1.0, "rels": [], "delay": 0.0,
               "wait": None, "mults": [], "pre": None, "lastpc": pc,
-              "oh": {}, "mh": {}, "dls": []}
+              "oh": {}, "mh": {}, "dls": [], "angs": [], "age": 0}
         _om[left] = om
     o_prev = _opc.get(left)
     _opc[left] = oc
@@ -216,6 +260,9 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
             k = round(a, 3)
             oh = om["oh"]
             oh[k] = oh.get(k, 0) + 1
+            if oh[k] > 64:           # leaky counts: a changed speed takes over fast
+                for kk in oh:
+                    oh[kk] //= 2
             if oh[k] > oh.get(om["ospd"], 0):
                 om["ospd"] = k
         a = pc - om["lastpc"]
@@ -225,28 +272,53 @@ def _move(paddle_frect, other_paddle_frect, ball_frect, table_size):
             k = round(a, 3)
             mh = om["mh"]
             mh[k] = mh.get(k, 0) + 1
+            if mh[k] > 64:
+                for kk in mh:
+                    mh[kk] //= 2
             if mh[k] > mh.get(om["mspd"], 0):
                 om["mspd"] = k
     om["lastpc"] = pc
+    if om["pre"] is not None:
+        om["age"] += 1
     if hit_rel is not None:
         if hit_rel[0] != left and _OPP_REL:
             rl = om["rels"]
             rl.append(hit_rel[1])
             if len(rl) > _REL_WIN:
                 del rl[0]
-        om["pre"] = hit_rel[2]       # speed before hit
+        om["pre"] = hit_rel          # speed etc before hit
+        om["age"] = 0
     elif om["pre"] is not None and st is not None and st[0] == vx and st[1] == vy:
         # clean frame after hit, measure speedup
         if _ADAPT:
-            pre = om["pre"]
+            hr = om["pre"]
+            pre = hr[2]
             ratio = sqrt(vx * vx + vy * vy) / pre if pre > 0 else 0
+            ar = hr[1] if hr[1] > 0 else -hr[1]
+            if (om["age"] == 1 and not hr[5] and 0.12 < ar < 0.45
+                    and (vx if vx > 0 else -vx) > 1.03 * _MULT):
+                # solve the bounce for the paddle angle -> max angle
+                th = (pi - atan2(hr[4], hr[3]) - atan2(vy, vx)) / 2
+                while th > pi / 2:
+                    th -= pi
+                while th <= -pi / 2:
+                    th += pi
+                ma = th / (-hr[1] if hr[0] else hr[1])
+                if 0.1 < ma < 1.5:
+                    al = om["angs"]
+                    al.append(ma)
+                    if len(al) > 7:
+                        del al[0]
+                    if len(al) >= 5:
+                        md = sorted(al)[len(al) // 2]
+                        if abs(md - _MAXA) > 0.0175:
+                            _set_angle(md)
             if 1.01 < ratio < 2.0:
                 ml = om["mults"]
                 ml.append(ratio)
                 if len(ml) > 9:
                     del ml[0]
                 srt = sorted(ml)
-                global _MULT
                 _MULT = srt[len(srt) // 2]
         om["pre"] = None
     mspd = om["mspd"]
